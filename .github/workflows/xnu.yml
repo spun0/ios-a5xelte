@@ -15,6 +15,12 @@ on:
       keep_going:
         description: make -k (collect all compile errors in one run)
         default: "true"
+      runner:
+        description: GitHub-hosted runner label (macos-14 was retired 2026-11-02)
+        default: "xcode-27"
+      xcode_app:
+        description: Xcode app path to select
+        default: "/Applications/Xcode.app"
   push:
     branches: [main, codex/a5xelte-bringup]
     paths:
@@ -34,9 +40,10 @@ env:
 
 jobs:
   build:
-    # macos-14 still ships Xcode 15.x: its iig matches the xnu-8796 IORPC ABI
-    # (Xcode 16's iig emits IORPC.kernelContent, which this xnu lacks)
-    runs-on: macos-14
+    # macos-14 was retired on 2026-11-02. xcode-27 is macOS 27 with Xcode 27.1
+    # (default), the toolchain used for the local A5XELTE build; patch 0083
+    # accommodates Xcode 27's IORPC.kernelContent. macos-15 is the fallback.
+    runs-on: ${{ inputs.runner || 'xcode-27' }}
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
@@ -61,7 +68,8 @@ jobs:
           sudo chmod +x /usr/local/bin/xcodes
           sw_vers
           ls -d /Applications/Xcode*.app
-          XC=$(ls -d /Applications/Xcode_*.app | sort -V | head -1)
+          XC="${{ inputs.xcode_app || '/Applications/Xcode.app' }}"
+          [ -d "$XC" ] || XC=$(ls -d /Applications/Xcode_*.app | sort -V | head -1)
           echo "DEVELOPER_DIR=$XC/Contents/Developer" >> "$GITHUB_ENV"
           sudo xcode-select -s "$XC"
           xcodebuild -version

@@ -75,7 +75,7 @@ def main():
                 total += fixed
                 print('%s: %d hunk header(s) fixed' % (name, fixed))
             open(dst, 'wb').write(new.encode('utf-8', 'surrogateescape'))
-        else:
+        elif os.path.abspath(src) != os.path.abspath(dst):
             shutil.copyfile(src, dst)
     print('patches normalized: %d file(s), %d hunk header(s) corrected' % (changed, total))
 

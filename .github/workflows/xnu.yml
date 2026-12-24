@@ -53,8 +53,20 @@ jobs:
           git init -q dxb
           git -C dxb fetch -q --depth 1 "$DXB_REPO" "$DXB_SHA"
           git -C dxb checkout -q FETCH_HEAD
-          # 12.5-14.3 use the top-level patches dir; ours go next to blacktop's
-          cp xnu/patches/*.patch xnu/patches/*.sh dxb/patches/
+          # blacktop's own patches stay separate; the repo's xnu/patches series is
+          # applied by tools/apply-patches.py in the next step instead of build.sh.
+          mkdir -p dxb/basepatches
+          mv dxb/patches/*.patch dxb/basepatches/
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("dxb/build.sh")
+          s = p.read_text()
+          needle = '    if [ "$CODEQL" -eq "0" ]; then
+'
+          assert s.count(needle) == 1, s.count(needle)
+          p.write_text(s.replace(needle, '    return 0
+' + needle))
+          PY
           # libfirehose_kernel is built arm64e-only; the SWEET kernel is plain arm64
           sed -i '' 's/ARCHS="x86_64 arm64e" VALID_ARCHS="x86_64 arm64e"/ARCHS="x86_64 arm64e arm64" VALID_ARCHS="x86_64 arm64e arm64"/' dxb/build.sh
           grep -c 'VALID_ARCHS="x86_64 arm64e arm64"' dxb/build.sh
@@ -63,10 +75,6 @@ jobs:
             sed -i '' 's|ARCHS="x86_64 arm64e arm64" VALID_ARCHS="x86_64 arm64e arm64" OBJROOT|ARCHS="arm64" VALID_ARCHS="arm64" OTHER_CFLAGS="-mkernel -nostdinc -Wno-packed -mcpu=cortex-a53 -march=armv8-a+crypto" OBJROOT|' dxb/build.sh
           fi
           grep -n 'OTHER_CFLAGS="-mkernel' dxb/build.sh || true
-          ls dxb/patches
-
-      - name: Normalize patch hunks
-        run: python3 tools/normalize_patches.py dxb/patches dxb/patches
 
       - name: Deps
         run: |
@@ -82,6 +90,21 @@ jobs:
           sudo xcode-select -s "$XC"
           xcodebuild -version
           xcrun --find iig
+
+      - name: Prepare xnu tree
+        run: |
+          set -e
+          mkdir -p dxb
+          XNU_TAG=$(curl -s "https://raw.githubusercontent.com/apple-oss-distributions/distribution-macOS/macos-135/release.json" | jq -r '.projects[] | select(.project=="xnu") | .tag')
+          echo "xnu tag: $XNU_TAG"
+          git clone -q --depth 1 --branch "$XNU_TAG" https://github.com/apple-oss-distributions/xnu.git dxb/xnu
+          cd dxb/xnu
+          for s in ../../xnu/patches/*.sh; do bash "$s"; done
+          python3 ../../tools/apply-patches.py . ../../xnu/patches 1 81
+          for p in ../basepatches/*.patch; do
+            if git apply --check "$p" >/dev/null 2>&1; then git apply "$p"; echo "base applied: $(basename "$p")"; else echo "base skipped: $(basename "$p")"; fi
+          done
+          python3 ../../tools/apply-patches.py . ../../xnu/patches 82 9999
 
       - name: Build
         working-directory: dxb

@@ -1,0 +1,87 @@
+--- a/bsd/dev/a5xelte_emmc.c
++++ b/bsd/dev/a5xelte_emmc.c
+@@ -854,6 +854,64 @@
+ 	uint64_t total, seq;
+ };
+ 
++static uint64_t emmc_log_panic_flushed;
++static uint64_t emmc_log_panic_seq;
++static volatile int emmc_log_panic_busy;
++
++/*
++ * Store the console ring from the panic path. This runs from console output
++ * with interrupts off, so it uses polling I/O, a try-lock, and no printf.
++ * Only sectors not stored by an earlier call are written.
++ */
++void
++a5xelte_log_panic_flush(void)
++{
++	uint8_t sector[512];
++
++	if (!emmc_log_enabled || __sync_lock_test_and_set(&emmc_log_panic_busy, 1)) {
++		return;
++	}
++	if (!lck_mtx_try_lock(&a5xelte_emmc_lock)) {
++		__sync_lock_release(&emmc_log_panic_busy);
++		return;
++	}
++	uint64_t total = os_atomic_load(&emmc_log_total, relaxed);
++	if (emmc_log_panic_flushed == 0 && total > A5_LOG_SIZE) {
++		emmc_log_panic_flushed = total - A5_LOG_SIZE;
++	}
++	if (total - emmc_log_panic_flushed >= A5_LOG_SIZE) {
++		emmc_log_panic_flushed = total - A5_LOG_SIZE;
++	}
++	if (total > emmc_log_panic_flushed) {
++		uint64_t pos = emmc_log_panic_flushed;
++		int error = 0;
++		while (pos < total && !error) {
++			uint32_t block = (uint32_t)((pos % A5_LOG_SIZE) / 512u);
++			uint64_t lba = emmc_log_first_lba + 1u + block;
++			if (lba >= emmc_log_first_lba + A5_LOG_SECTORS || lba > UINT32_MAX) {
++				error = EINVAL;
++				break;
++			}
++			memcpy(sector, emmc_log_ring + (size_t)block * 512u, 512u);
++			error = emmc_write_sector((uint32_t)lba, sector);
++			pos += 512u - (pos & 511u);
++		}
++		if (!error) {
++			struct a5_log_header h = {
++				.magic = { 'A', '5', 'X', 'L', 'O', 'G', '1', '\0' },
++				.version = 1, .size = A5_LOG_SIZE, .total = total,
++				.seq = 0x80000000u | (uint32_t)++emmc_log_panic_seq,
++			};
++			memset(sector, 0, sizeof(sector));
++			memcpy(sector, &h, sizeof(h));
++			(void)emmc_write_sector((uint32_t)emmc_log_first_lba, sector);
++			emmc_log_panic_flushed = pos;
++		}
++	}
++	lck_mtx_unlock(&a5xelte_emmc_lock);
++	__sync_lock_release(&emmc_log_panic_busy);
++}
++
+ static void
+ emmc_log_thread(__unused void *arg, __unused wait_result_t wr)
+ {
+--- a/osfmk/console/serial_console.c
++++ b/osfmk/console/serial_console.c
+@@ -271,6 +271,7 @@
+ #endif
+ #if defined(ARM64_BOARD_CONFIG_A5XELTE)
+ extern void a5xelte_log_append(const char *c, int size); /* bsd/dev/a5xelte_emmc.c */
++extern void a5xelte_log_panic_flush(void); /* bsd/dev/a5xelte_emmc.c */
+ #endif
+ #if defined(ARM64_BOARD_CONFIG_SWEET) || defined(ARM64_BOARD_CONFIG_A5XELTE)
+ /*
+@@ -291,6 +292,9 @@
+ #endif
+ #if defined(ARM64_BOARD_CONFIG_A5XELTE)
+ 	a5xelte_log_append(c, size);
++	if (panic_active()) {
++		a5xelte_log_panic_flush();
++	}
+ #endif
+ #if defined(ARM64_BOARD_CONFIG_SWEET) || defined(ARM64_BOARD_CONFIG_A5XELTE)
+ 	if (sweet_console_muted && !panic_active()) {

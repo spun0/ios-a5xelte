@@ -61,11 +61,9 @@ jobs:
           from pathlib import Path
           p = Path("dxb/build.sh")
           s = p.read_text()
-          needle = '    if [ "$CODEQL" -eq "0" ]; then
-'
+          needle = '    if [ "$CODEQL" -eq "0" ]; then' + chr(10)
           assert s.count(needle) == 1, s.count(needle)
-          p.write_text(s.replace(needle, '    return 0
-' + needle))
+          p.write_text(s.replace(needle, '    return 0' + chr(10) + needle))
           PY
           # libfirehose_kernel is built arm64e-only; the SWEET kernel is plain arm64
           sed -i '' 's/ARCHS="x86_64 arm64e" VALID_ARCHS="x86_64 arm64e"/ARCHS="x86_64 arm64e arm64" VALID_ARCHS="x86_64 arm64e arm64"/' dxb/build.sh

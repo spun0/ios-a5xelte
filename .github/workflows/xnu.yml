@@ -22,7 +22,7 @@ on:
         description: Xcode app path to select
         default: "/Applications/Xcode.app"
   push:
-    branches: [main, codex/a5xelte-bringup]
+    branches: [codex/a5xelte-bringup]
     paths:
       - "xnu/patches/**"
       - ".github/workflows/xnu.yml"
